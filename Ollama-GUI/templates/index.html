@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ollama Studio - 优雅的AI对话界面</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="app-container">
+        <!-- 侧边栏 -->
+        <aside class="sidebar">
+            <div class="logo">
+                <div class="logo-icon">🦙</div>
+                <h2>Ollama Studio</h2>
+                <span class="status-badge" id="ollamaStatus">检查中...</span>
+            </div>
+
+            <div class="sidebar-section">
+                <div class="section-title">
+                    <span>🤖 模型管理</span>
+                </div>
+                <div class="model-selector">
+                    <select id="modelSelect" class="model-dropdown">
+                        <option value="">选择模型...</option>
+                    </select>
+                    <button id="refreshModelsBtn" class="icon-btn" title="刷新模型列表">
+                        🔄
+                    </button>
+                </div>
+                <div class="model-info" id="modelInfo"></div>
+                
+                <div class="add-model">
+                    <input type="text" id="newModelName" placeholder="输入模型名称 (如: llama2)" class="model-input">
+                    <button id="pullModelBtn" class="btn-secondary">下载模型</button>
+                </div>
+            </div>
+
+            <div class="sidebar-section">
+                <div class="section-title">
+                    <span>⚙️ 对话设置</span>
+                </div>
+                
+                <div class="setting-item">
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="thinkModeToggle">
+                        <span class="toggle-slider"></span>
+                    </label>
+                    <div class="setting-info">
+                        <span class="setting-name">🧠 思考模式</span>
+                        <span class="setting-desc">深度推理，逐步分析</span>
+                    </div>
+                </div>
+
+                <div class="setting-item">
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="webSearchToggle">
+                        <span class="toggle-slider"></span>
+                    </label>
+                    <div class="setting-info">
+                        <span class="setting-name">🌐 联网搜索</span>
+                        <span class="setting-desc">获取最新信息</span>
+                    </div>
+                </div>
+
+                <div class="setting-item">
+                    <div class="setting-info">
+                        <span class="setting-name">🌡️ 温度</span>
+                        <span class="setting-desc">控制创造力 (0-1)</span>
+                    </div>
+                    <input type="range" id="temperature" min="0" max="1" step="0.1" value="0.7" class="slider">
+                    <span id="tempValue" class="value-display">0.7</span>
+                </div>
+
+                <div class="setting-item">
+                    <div class="setting-info">
+                        <span class="setting-name">📝 最大Token数</span>
+                    </div>
+                    <input type="number" id="maxTokens" value="2048" min="1" max="8192" step="128" class="number-input">
+                </div>
+            </div>
+
+            <div class="sidebar-footer">
+                <button id="clearHistoryBtn" class="btn-outline">
+                    🗑️ 清空对话
+                </button>
+            </div>
+        </aside>
+
+        <!-- 主内容区 -->
+        <main class="main-content">
+            <div class="chat-header">
+                <div class="header-info">
+                    <span class="current-model-badge" id="currentModelBadge">
+                        ⚡ 未选择模型
+                    </span>
+                    <span class="mode-badge" id="thinkModeBadge" style="display: none;">
+                        🧠 思考模式
+                    </span>
+                    <span class="mode-badge" id="webSearchBadge" style="display: none;">
+                        🌐 联网搜索
+                    </span>
+                </div>
+                <div class="header-actions">
+                    <button id="newChatBtn" class="btn-icon" title="新建对话">
+                        ➕ 新对话
+                    </button>
+                </div>
+            </div>
+
+            <div class="chat-messages" id="chatMessages">
+                <div class="welcome-message">
+                    <div class="welcome-icon">🦙</div>
+                    <h3>欢迎使用 Ollama Studio</h3>
+                    <p>选择模型开始对话，体验本地AI的强大能力</p>
+                    <div class="tips">
+                        <div class="tip">💡 提示：开启思考模式获得更详细的推理过程</div>
+                        <div class="tip">🔍 提示：联网搜索需要配置搜索API</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="chat-input-area">
+                <div class="input-container">
+                    <textarea 
+                        id="messageInput" 
+                        placeholder="输入消息... (Shift+Enter 换行，Enter 发送)"
+                        rows="1"
+                    ></textarea>
+                    <button id="sendBtn" class="send-btn">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <line x1="22" y1="2" x2="11" y2="13"></line>
+                            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                        </svg>
+                    </button>
+                </div>
+                <div class="input-hint">
+                    <span>Enter 发送，Shift+Enter 换行</span>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        const API_BASE = '/api';
+        let isStreaming = false;
+
+        // 页面加载时初始化
+        document.addEventListener('DOMContentLoaded', () => {
+            checkOllamaStatus();
+            loadModels();
+            loadConfig();
+            
+            // 事件监听
+            document.getElementById('modelSelect').addEventListener('change', switchModel);
+            document.getElementById('refreshModelsBtn').addEventListener('click', loadModels);
+            document.getElementById('pullModelBtn').addEventListener('click', pullModel);
+            document.getElementById('thinkModeToggle').addEventListener('change', toggleThinkMode);
+            document.getElementById('webSearchToggle').addEventListener('change', toggleWebSearch);
+            document.getElementById('temperature').addEventListener('input', updateTemperature);
+            document.getElementById('maxTokens').addEventListener('change', updateMaxTokens);
+            document.getElementById('clearHistoryBtn').addEventListener('click', clearHistory);
+            document.getElementById('newChatBtn').addEventListener('click', newChat);
+            document.getElementById('sendBtn').addEventListener('click', sendMessage);
+            
+            const textarea = document.getElementById('messageInput');
+            textarea.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    sendMessage();
+                }
+            });
+            textarea.addEventListener('input', autoResize);
+        });
+
+        function autoResize() {
+            this.style.height = 'auto';
+            this.style.height = Math.min(this.scrollHeight, 150) + 'px';
+        }
+
+        async function checkOllamaStatus() {
+            try {
+                const response = await fetch(`${API_BASE}/check`);
+                const data = await response.json();
+                const statusEl = document.getElementById('ollamaStatus');
+                if (data.status === 'running') {
+                    statusEl.textContent = '✅ 运行中';
+                    statusEl.classList.add('status-running');
+                } else {
+                    statusEl.textContent = '❌ 未运行';
+                    statusEl.classList.add('status-stopped');
+                    showNotification('Ollama服务未运行，请先启动Ollama', 'error');
+                }
+            } catch (error) {
+                document.getElementById('ollamaStatus').textContent = '❌ 连接失败';
+                showNotification('无法连接到Ollama服务', 'error');
+            }
+        }
+
+        async function loadModels() {
+            try {
+                const response = await fetch(`${API_BASE}/models`);
+                const data = await response.json();
+                const select = document.getElementById('modelSelect');
+                
+                select.innerHTML = '<option value="">选择模型...</option>';
+                data.models.forEach(model => {
+                    const option = document.createElement('option');
+                    option.value = model.name;
+                    option.textContent = `${model.name} (${formatSize(model.size)})`;
+                    if (model.name === data.current) {
+                        option.selected = true;
+                    }
+                    select.appendChild(option);
+                });
+                
+                if (data.current) {
+                    updateCurrentModelBadge(data.current);
+                }
+            } catch (error) {
+                console.error('加载模型失败:', error);
+            }
+        }
+
+        async function switchModel() {
+            const select = document.getElementById('modelSelect');
+            const modelName = select.value;
+            
+            if (!modelName) return;
+            
+            try {
+                const response = await fetch(`${API_BASE}/models/switch`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ model: modelName })
+                });
+                
+                if (response.ok) {
+                    updateCurrentModelBadge(modelName);
+                    showNotification(`已切换到模型: ${modelName}`, 'success');
+                }
+            } catch (error) {
+                showNotification('切换模型失败', 'error');
+            }
+        }
+
+        async function pullModel() {
+            const input = document.getElementById('newModelName');
+            const modelName = input.value.trim();
+            
+            if (!modelName) return;
+            
+            showNotification(`开始下载模型: ${modelName}`, 'info');
+            input.disabled = true;
+            
+            try {
+                const response = await fetch(`${API_BASE}/models/pull`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ model: modelName })
+                });
+                
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    
+                    const chunk = decoder.decode(value);
+                    const lines = chunk.split('\n');
+                    for (const line of lines) {
+                        if (line.startsWith('data: ')) {
+                            const data = line.slice(6);
+                            if (data) {
+                                try {
+                                    const progress = JSON.parse(data);
+                                    if (progress.completed) {
+                                        showNotification('模型下载完成！', 'success');
+                                        loadModels();
+                                        input.value = '';
+                                        break;
+                                    }
+                                } catch (e) {}
+                            }
+                        }
+                    }
+                }
+            } catch (error) {
+                showNotification('下载失败', 'error');
+            } finally {
+                input.disabled = false;
+            }
+        }
+
+        async function loadConfig() {
+            try {
+                const response = await fetch(`${API_BASE}/config`);
+                const config = await response.json();
+                
+                document.getElementById('thinkModeToggle').checked = config.think_mode;
+                document.getElementById('webSearchToggle').checked = config.web_search;
+                document.getElementById('temperature').value = config.temperature;
+                document.getElementById('tempValue').textContent = config.temperature;
+                document.getElementById('maxTokens').value = config.max_tokens;
+                
+                updateModeBadges();
+            } catch (error) {
+                console.error('加载配置失败:', error);
+            }
+        }
+
+        async function toggleThinkMode() {
+            const enabled = document.getElementById('thinkModeToggle').checked;
+            await updateConfig({ think_mode: enabled });
+            updateModeBadges();
+            showNotification(enabled ? '思考模式已开启' : '思考模式已关闭', 'info');
+        }
+
+        async function toggleWebSearch() {
+            const enabled = document.getElementById('webSearchToggle').checked;
+            await updateConfig({ web_search: enabled });
+            updateModeBadges();
+            showNotification(enabled ? '联网搜索已开启' : '联网搜索已关闭', 'info');
+        }
+
+        async function updateTemperature() {
+            const value = parseFloat(document.getElementById('temperature').value);
+            document.getElementById('tempValue').textContent = value;
+            await updateConfig({ temperature: value });
+        }
+
+        async function updateMaxTokens() {
+            const value = parseInt(document.getElementById('maxTokens').value);
+            await updateConfig({ max_tokens: value });
+        }
+
+        async function updateConfig(updates) {
+            try {
+                await fetch(`${API_BASE}/config`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(updates)
+                });
+            } catch (error) {
+                console.error('更新配置失败:', error);
+            }
+        }
+
+        function updateModeBadges() {
+            const thinkMode = document.getElementById('thinkModeToggle').checked;
+            const webSearch = document.getElementById('webSearchToggle').checked;
+            
+            document.getElementById('thinkModeBadge').style.display = thinkMode ? 'inline-flex' : 'none';
+            document.getElementById('webSearchBadge').style.display = webSearch ? 'inline-flex' : 'none';
+        }
+
+        function updateCurrentModelBadge(modelName) {
+            const badge = document.getElementById('currentModelBadge');
+            badge.innerHTML = `⚡ ${modelName}`;
+        }
+
+        async function sendMessage() {
+            if (isStreaming) return;
+            
+            const input = document.getElementById('messageInput');
+            const message = input.value.trim();
+            
+            if (!message) return;
+            
+            const modelSelect = document.getElementById('modelSelect');
+            if (!modelSelect.value) {
+                showNotification('请先选择模型', 'warning');
+                return;
+            }
+            
+            // 清空输入框
+            input.value = '';
+            autoResize.call(input);
+            
+            // 添加用户消息到界面
+            addMessage('user', message);
+            
+            // 显示加载指示器
+            const loadingId = addLoadingIndicator();
+            isStreaming = true;
+            
+            try {
+                const response = await fetch(`${API_BASE}/chat`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: message })
+                });
+                
+                const data = await response.json();
+                removeLoadingIndicator(loadingId);
+                
+                if (data.error) {
+                    addMessage('assistant', `❌ 错误: ${data.error}`);
+                } else {
+                    addMessage('assistant', data.response);
+                    
+                    if (data.search_results && data.search_results.length > 0) {
+                        addSearchResults(data.search_results);
+                    }
+                }
+            } catch (error) {
+                removeLoadingIndicator(loadingId);
+                addMessage('assistant', `❌ 网络错误: ${error.message}`);
+            } finally {
+                isStreaming = false;
+            }
+        }
+
+        function addMessage(role, content) {
+            const messagesContainer = document.getElementById('chatMessages');
+            const welcomeMsg = messagesContainer.querySelector('.welcome-message');
+            if (welcomeMsg) welcomeMsg.remove();
+            
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${role}`;
+            
+            const avatar = role === 'user' ? '👤' : '🦙';
+            const formattedContent = formatMarkdown(content);
+            
+            messageDiv.innerHTML = `
+                <div class="message-avatar">${avatar}</div>
+                <div class="message-content">
+                    <div class="message-text">${formattedContent}</div>
+                    <div class="message-time">${new Date().toLocaleTimeString()}</div>
+                </div>
+            `;
+            
+            messagesContainer.appendChild(messageDiv);
+            messagesContainer.scrollTop = messagesContainer.scrollHeight;
+            
+            // 代码高亮（如果有）
+            if (typeof hljs !== 'undefined') {
+                messageDiv.querySelectorAll('pre code').forEach((block) => {
+                    hljs.highlightElement(block);
+                });
+            }
+        }
+
+        function addSearchResults(results) {
+            const messagesContainer = document.getElementById('chatMessages');
+            const resultsDiv = document.createElement('div');
+            resultsDiv.className = 'message assistant search-results';
+            
+            resultsDiv.innerHTML = `
+                <div class="message-avatar">🔍</div>
+                <div class="message-content">
+                    <div class="search-header">📡 搜索结果</div>
+                    ${results.map(result => `
+                        <div class="search-item">
+                            <a href="${result.link || '#'}" target="_blank">${result.title || '结果'}</a>
+                            <p>${result.body || ''}</p>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+            
+            messagesContainer.appendChild(resultsDiv);
+            messagesContainer.scrollTop = messagesContainer.scrollHeight;
+        }
+
+        function addLoadingIndicator() {
+            const messagesContainer = document.getElementById('chatMessages');
+            const loadingDiv = document.createElement('div');
+            const id = 'loading-' + Date.now();
+            loadingDiv.id = id;
+            loadingDiv.className = 'message assistant';
+            loadingDiv.innerHTML = `
+                <div class="message-avatar">🦙</div>
+                <div class="message-content">
+                    <div class="typing-indicator">
+                        <span></span><span></span><span></span>
+                    </div>
+                </div>
+            `;
+            messagesContainer.appendChild(loadingDiv);
+            messagesContainer.scrollTop = messagesContainer.scrollHeight;
+            return id;
+        }
+
+        function removeLoadingIndicator(id) {
+            const element = document.getElementById(id);
+            if (element) element.remove();
+        }
+
+        async function clearHistory() {
+            try {
+                await fetch(`${API_BASE}/history`, { method: 'DELETE' });
+                showNotification('对话历史已清空', 'success');
+            } catch (error) {
+                console.error('清空历史失败:', error);
+            }
+        }
+
+        function newChat() {
+            clearHistory();
+            const messagesContainer = document.getElementById('chatMessages');
+            messagesContainer.innerHTML = `
+                <div class="welcome-message">
+                    <div class="welcome-icon">🦙</div>
+                    <h3>新对话已创建</h3>
+                    <p>继续提问，探索AI的无限可能</p>
+                </div>
+            `;
+        }
+
+        function formatMarkdown(text) {
+            // 简单的Markdown转换
+            return text
+                .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                .replace(/\*(.*?)\*/g, '<em>$1</em>')
+                .replace(/`(.*?)`/g, '<code>$1</code>')
+                .replace(/\n/g, '<br>')
+                .replace(/```(\w*)\n([\s\S]*?)```/g, '<pre><code class="language-$1">$2</code></pre>');
+        }
+
+        function formatSize(bytes) {
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+            return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+        }
+
+        function showNotification(message, type = 'info') {
+            const notification = document.createElement('div');
+            notification.className = `notification ${type}`;
+            notification.textContent = message;
+            document.body.appendChild(notification);
+            
+            setTimeout(() => {
+                notification.classList.add('show');
+                setTimeout(() => {
+                    notification.classList.remove('show');
+                    setTimeout(() => notification.remove(), 300);
+                }, 2000);
+            }, 10);
+        }
+
+        // 定时检查Ollama状态
+        setInterval(checkOllamaStatus, 30000);
+    </script>
+</body>
+</html>
